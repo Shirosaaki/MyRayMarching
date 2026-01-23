@@ -42,10 +42,7 @@ Building
 This project uses CMake. From the project root:
 
 ```bash
-mkdir -p build
-cd build
-cmake ..
-make -j$(nproc)
+make
 ```
 
 If CMake config fails, ensure SFML development libraries are installed and visible to CMake (package `libsfml-dev` on Debian/Ubuntu).
