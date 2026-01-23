@@ -8,6 +8,7 @@ all:
 	mkdir -p build
 	cmake -S . -B build
 	cmake --build build
+	mv build/raytracer .
 
 clean:
 	rm -rf build
