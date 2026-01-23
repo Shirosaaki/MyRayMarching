@@ -2,15 +2,27 @@ camera:
 {
     resolution = { width = 1920; height = 1080; };
     position = { x = 0; y = -100; z = 20; };
-    rotation = { x = 0; y = 0; z = 0; };
+    rotation = { x = -50; y = 0; z = 0; };
     fieldOfView = 72;
 };
 
 primitives:
 {
     spheres = (
-        { x = 60; y = 5; z = 40; r = 25; color = { r = 255; g = 64; b = 64; }; mat = "F"; },
+        { x = 60; y = 5; z = 40; r = 25; color = { r = 255; g = 64; b = 64; }; mat = "M"; ref = 0.8; },
         { x = -40; y = 20; z = -10; r = 35; color = { r = 64; g = 255; b = 64; }; mat = "F"; }
+    );
+
+    cylinders = (
+    { position = { x = 20; y = 0; z = 0; }; rotation = { x = 0; y = 0; z = 0; }; radius = 2; height = 10; color = { r = 255; g = 255; b = 255; }; mat = "F"; ref = 0.2; }
+    );
+
+    cones = (
+    { position = { x = 0; y = 0; z = 0; }; rotation = { x = 90; y = 0; z = 0; }; radius = 10; height = 50; color = { r = 255; g = 255; b = 255; }; mat = "F"; ref = 0.2; }
+    );
+
+    toruses = (
+        { x = -60; y = -20; z = 30; r1 = 10; r2 = 3; color = { r = 255; g = 255; b = 64; }; mat = "M"; ref = 0.5; }
     );
 
     planes = (

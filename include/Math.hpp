@@ -62,3 +62,5 @@ struct Vec4 {
 float clamp(float v, float minVal, float maxVal);
 float degToRad(float degrees);
 Vec3 reflect(const Vec3& v, const Vec3& n);
+Vec3 rotateEuler(const Vec3& v, const Vec3& rotDeg);
+Vec3 rotateEulerInverse(const Vec3& v, const Vec3& rotDeg);

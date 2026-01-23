@@ -15,6 +15,8 @@ add_executable(raytracer
     src/SceneLoader.cpp
     src/Sphere.cpp
     src/Plane.cpp
+    src/Cylinder.cpp
+    src/Cone.cpp
     src/Renderer.cpp
     src/Image.cpp
 )

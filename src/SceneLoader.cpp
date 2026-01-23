@@ -7,6 +7,9 @@
 #include <stdexcept>
 #include <vector>
 
+#include "Cone.hpp"
+#include "Cylinder.hpp"
+#include "Math.hpp"
 #include "Plane.hpp"
 #include "Sphere.hpp"
 
@@ -365,6 +368,10 @@ private:
                 parseSphereList(scene);
             } else if (key == "planes") {
                 parsePlaneList(scene);
+            } else if (key == "cylinders") {
+                parseCylinderList(scene);
+            } else if (key == "cones") {
+                parseConeList(scene);
             } else {
                 error("Unknown primitives list: " + key);
             }
@@ -432,10 +439,31 @@ private:
         }
     }
 
+    void parseCylinderList(Scene& scene) {
+        while (!checkSymbol(")")) {
+            if (matchSymbol(",")) {
+                continue;
+            }
+            parseCylinder(scene);
+            matchSymbol(";");
+        }
+    }
+
+    void parseConeList(Scene& scene) {
+        while (!checkSymbol(")")) {
+            if (matchSymbol(",")) {
+                continue;
+            }
+            parseCone(scene);
+            matchSymbol(";");
+        }
+    }
+
     void parsePlane(Scene& scene) {
         expectSymbol("{");
         std::string axis;
         float position = 0.0f;
+        Vec3 rotation{0.0f, 0.0f, 0.0f};
         Color color{1.0f, 1.0f, 1.0f};
         Material material;
         float reflection = 0.0f;
@@ -447,6 +475,9 @@ private:
                 expectSymbol(";");
             } else if (key == "position") {
                 position = static_cast<float>(expectNumber("Expected position value"));
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                rotation = parseVec3();
                 expectSymbol(";");
             } else if (key == "color") {
                 color = parseColor();
@@ -469,7 +500,93 @@ private:
         else if (axis == "Z") normal = {0.0f, 0.0f, 1.0f};
         else error("Invalid plane axis: " + axis);
 
+        normal = rotateEuler(normal, rotation).normalized();
+
         scene.addPrimitive(std::make_unique<Plane>(normal, position, color, material));
+    }
+
+    void parseCylinder(Scene& scene) {
+        expectSymbol("{");
+        Vec3 position{0.0f, 0.0f, 0.0f};
+        Vec3 rotation{0.0f, 0.0f, 0.0f};
+        float radius = 1.0f;
+        float height = 1.0f;
+        Color color{1.0f, 1.0f, 1.0f};
+        Material material;
+        float reflection = 0.0f;
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected cylinder property");
+            expectSymbol("=");
+            if (key == "position") {
+                position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "radius") {
+                radius = static_cast<float>(expectNumber("Expected radius"));
+                expectSymbol(";");
+            } else if (key == "height") {
+                height = static_cast<float>(expectNumber("Expected height"));
+                expectSymbol(";");
+            } else if (key == "color") {
+                color = parseColor();
+                expectSymbol(";");
+            } else if (key == "mat") {
+                material = parseMaterial();
+                expectSymbol(";");
+            } else if (key == "ref") {
+                reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else {
+                error("Unknown cylinder property: " + key);
+            }
+        }
+        expectSymbol("}");
+        material.reflection = reflection;
+        scene.addPrimitive(std::make_unique<Cylinder>(position, rotation, radius, height, color, material));
+    }
+
+    void parseCone(Scene& scene) {
+        expectSymbol("{");
+        Vec3 position{0.0f, 0.0f, 0.0f};
+        Vec3 rotation{0.0f, 0.0f, 0.0f};
+        float radius = 1.0f;
+        float height = 1.0f;
+        Color color{1.0f, 1.0f, 1.0f};
+        Material material;
+        float reflection = 0.0f;
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected cone property");
+            expectSymbol("=");
+            if (key == "position") {
+                position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "radius") {
+                radius = static_cast<float>(expectNumber("Expected radius"));
+                expectSymbol(";");
+            } else if (key == "height") {
+                height = static_cast<float>(expectNumber("Expected height"));
+                expectSymbol(";");
+            } else if (key == "color") {
+                color = parseColor();
+                expectSymbol(";");
+            } else if (key == "mat") {
+                material = parseMaterial();
+                expectSymbol(";");
+            } else if (key == "ref") {
+                reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else {
+                error("Unknown cone property: " + key);
+            }
+        }
+        expectSymbol("}");
+        material.reflection = reflection;
+        scene.addPrimitive(std::make_unique<Cone>(position, rotation, radius, height, color, material));
     }
 
     void parseLights(Scene& scene) {
