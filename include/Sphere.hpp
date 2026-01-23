@@ -12,5 +12,6 @@ public:
     Sphere(const Vec3& c, float r, const Color& col, const Material& mat)
         : center(c), radius(r), color(col), material(mat) {}
 
-    HitInfo intersect(const Ray& ray) const override;
+    HitInfo intersectLocal(const Ray& ray) const override;
+    AABB boundsLocal() const override;
 };

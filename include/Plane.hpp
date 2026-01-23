@@ -12,5 +12,7 @@ public:
     Plane(const Vec3& n, float d, const Color& col, const Material& mat)
         : normal(n.normalized()), distance(d), color(col), material(mat) {}
 
-    HitInfo intersect(const Ray& ray) const override;
+    HitInfo intersectLocal(const Ray& ray) const override;
+    bool isBounded() const override { return false; }
+    AABB boundsLocal() const override { return AABB::invalid(); }
 };

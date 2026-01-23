@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-HitInfo Plane::intersect(const Ray& ray) const {
+HitInfo Plane::intersectLocal(const Ray& ray) const {
     float denom = Vec3::dot(normal, ray.direction);
 
     HitInfo hit;
@@ -19,6 +19,7 @@ HitInfo Plane::intersect(const Ray& ray) const {
     hit.t = t;
     hit.position = ray.origin + ray.direction * t;
     hit.normal = normal;
+    hit.uv = {hit.position.x, hit.position.z, 0.0f};
     hit.color = color;
     hit.material = material;
     return hit;

@@ -1,3 +1,5 @@
+#include <chrono>
+#include <filesystem>
 #include <iostream>
 
 #include <SFML/Graphics.hpp>
@@ -26,8 +28,10 @@ int main(int argc, char** argv) {
         int width = scene.camera.width;
         int height = scene.camera.height;
 
-        Renderer renderer(scene, width, height, 16);
-        renderer.start();
+        std::unique_ptr<Renderer> renderer = std::make_unique<Renderer>(scene, width, height, 16);
+        renderer->setPreview(true);
+        renderer->start();
+        bool previewPhase = true;
 
         sf::RenderWindow window(sf::VideoMode(width, height), "Raytracer", sf::Style::Close);
         window.setFramerateLimit(60);
@@ -41,16 +45,41 @@ int main(int argc, char** argv) {
         bool saved = false;
         float lastTitleProgress = -1.0f;
 
+        auto lastWrite = std::filesystem::last_write_time(scenePath);
+        auto lastCheck = std::chrono::steady_clock::now();
+
+        auto reloadScene = [&]() {
+            renderer->stop();
+            renderer->join();
+
+            scene = loader.loadFromFile(scenePath);
+            width = scene.camera.width;
+            height = scene.camera.height;
+
+            renderer = std::make_unique<Renderer>(scene, width, height, 16);
+            renderer->setPreview(true);
+            renderer->start();
+            previewPhase = true;
+            saved = false;
+            lastTitleProgress = -1.0f;
+
+            window.create(sf::VideoMode(width, height), "Raytracer", sf::Style::Close);
+            window.setFramerateLimit(60);
+            texture.create(static_cast<unsigned int>(width), static_cast<unsigned int>(height));
+            sprite.setTexture(texture, true);
+            frameBuffer.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0);
+        };
+
         while (window.isOpen()) {
             sf::Event event;
             while (window.pollEvent(event)) {
                 if (event.type == sf::Event::Closed) {
-                    renderer.stop();
+                    renderer->stop();
                     window.close();
                 }
             }
 
-            const auto* pixels = renderer.getPixels();
+            const auto* pixels = renderer->getPixels();
             for (int y = 0; y < height; ++y) {
                 for (int x = 0; x < width; ++x) {
                     size_t idx = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
@@ -70,29 +99,49 @@ int main(int argc, char** argv) {
             window.draw(sprite);
             window.display();
 
-            float prog = renderer.progress();
+            float prog = renderer->progress();
             if (prog - lastTitleProgress > 0.02f || prog >= 1.0f) {
                 int percent = static_cast<int>(prog * 100.0f + 0.5f);
-                window.setTitle("Raytracer - " + std::to_string(percent) + "%");
+                std::string phase = previewPhase ? " (preview)" : "";
+                window.setTitle("Raytracer - " + std::to_string(percent) + "%" + phase);
                 lastTitleProgress = prog;
             }
 
-            if (renderer.isDone() && !saved) {
-                if (ImageWriter::savePNG("output.png", pixels, width, height)) {
-                    std::cout << "Saved output.png\n";
+            if (renderer->isDone()) {
+                if (previewPhase) {
+                    renderer->join();
+                    renderer->setPreview(false);
+                    renderer->start();
+                    previewPhase = false;
+                    saved = false;
+                    lastTitleProgress = -1.0f;
+                } else if (!saved) {
+                    if (ImageWriter::savePNG("output.png", pixels, width, height)) {
+                        std::cout << "Saved output.png\n";
+                    }
+                    if (ImageWriter::savePPM("output.ppm", pixels, width, height)) {
+                        std::cout << "Saved output.ppm\n";
+                    }
+                    saved = true;
                 }
-                if (ImageWriter::savePPM("output.ppm", pixels, width, height)) {
-                    std::cout << "Saved output.ppm\n";
+            }
+
+            auto now = std::chrono::steady_clock::now();
+            if (now - lastCheck > std::chrono::milliseconds(500)) {
+                lastCheck = now;
+                auto currentWrite = std::filesystem::last_write_time(scenePath);
+                if (currentWrite != lastWrite) {
+                    lastWrite = currentWrite;
+                    reloadScene();
                 }
-                saved = true;
             }
         }
 
-        renderer.join();
+        renderer->join();
 
-        if (renderer.isDone() && !saved) {
-            ImageWriter::savePNG("output.png", renderer.getPixels(), width, height);
-            ImageWriter::savePPM("output.ppm", renderer.getPixels(), width, height);
+        if (renderer->isDone() && !saved && !previewPhase) {
+            ImageWriter::savePNG("output.png", renderer->getPixels(), width, height);
+            ImageWriter::savePPM("output.ppm", renderer->getPixels(), width, height);
         }
 
         return 0;

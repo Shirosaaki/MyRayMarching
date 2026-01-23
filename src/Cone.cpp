@@ -21,10 +21,8 @@ bool solveQuadratic(float a, float b, float c, float& t0, float& t1) {
 
 } // namespace
 
-HitInfo Cone::intersect(const Ray& ray) const {
-    Ray local;
-    local.origin = rotateEulerInverse(ray.origin - position, rotation);
-    local.direction = rotateEulerInverse(ray.direction, rotation);
+HitInfo Cone::intersectLocal(const Ray& ray) const {
+    const Ray& local = ray;
 
     HitInfo best;
     best.t = std::numeric_limits<float>::max();
@@ -56,6 +54,9 @@ HitInfo Cone::intersect(const Ray& ray) const {
                     best.position = local.origin + local.direction * t;
                     Vec3 p = best.position;
                     best.normal = Vec3{p.x, k2 * (height - p.y), p.z}.normalized();
+                    float u = 0.5f + std::atan2(p.z, p.x) / (2.0f * static_cast<float>(M_PI));
+                    float v = p.y / height;
+                    best.uv = {u, v, 0.0f};
                 }
             }
         }
@@ -70,17 +71,16 @@ HitInfo Cone::intersect(const Ray& ray) const {
                 best.t = tBase;
                 best.position = p;
                 best.normal = {0.0f, -1.0f, 0.0f};
+                best.uv = {0.5f + p.x / (2.0f * radius), 0.5f + p.z / (2.0f * radius), 0.0f};
             }
         }
     }
 
-    if (!best.hit) {
-        return best;
-    }
-
-    best.position = rotateEuler(best.position, rotation) + position;
-    best.normal = rotateEuler(best.normal, rotation).normalized();
     best.color = color;
     best.material = material;
     return best;
+}
+
+AABB Cone::boundsLocal() const {
+    return {Vec3{-radius, 0.0f, -radius}, Vec3{radius, height, radius}};
 }

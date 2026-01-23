@@ -17,6 +17,12 @@ add_executable(raytracer
     src/Plane.cpp
     src/Cylinder.cpp
     src/Cone.cpp
+    src/Triangle.cpp
+    src/Mesh.cpp
+    src/OBJLoader.cpp
+    src/SDFPrimitive.cpp
+    src/Texture.cpp
+    src/BVH.cpp
     src/Renderer.cpp
     src/Image.cpp
 )

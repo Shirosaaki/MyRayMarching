@@ -2,10 +2,14 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
+#include "BVH.hpp"
 #include "Scene.hpp"
+#include "Texture.hpp"
 
 class Renderer {
 public:
@@ -14,6 +18,7 @@ public:
     void start();
     void stop();
     void join();
+    void setPreview(bool enabled) { previewMode.store(enabled, std::memory_order_relaxed); }
 
     bool isDone() const;
     float progress() const;
@@ -38,10 +43,22 @@ private:
     int tilesX{0};
     int tilesY{0};
     int totalTiles{0};
+    std::atomic<bool> previewMode{false};
+    mutable std::mutex cacheMutex;
+
+    BVH bvh;
+    std::vector<const Primitive*> unbounded;
+
+    mutable std::unordered_map<std::string, Texture2D> textureCache;
+    mutable std::unordered_map<std::string, Texture2D> normalCache;
 
     void worker();
     Color traceRay(const Ray& ray, int depth) const;
     HitInfo traceClosest(const Ray& ray) const;
     bool isOccluded(const Ray& ray, float maxT) const;
     Color shade(const HitInfo& hit, const Ray& ray, int depth) const;
+    Color sampleTexture(const HitInfo& hit) const;
+    Vec3 applyNormalMap(const HitInfo& hit) const;
+    float ambientOcclusion(const HitInfo& hit) const;
+    Vec3 hashHemisphere(int x, int y, int sample) const;
 };

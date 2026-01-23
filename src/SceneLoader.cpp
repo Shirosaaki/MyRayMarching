@@ -10,8 +10,12 @@
 #include "Cone.hpp"
 #include "Cylinder.hpp"
 #include "Math.hpp"
+#include "Mesh.hpp"
+#include "OBJLoader.hpp"
 #include "Plane.hpp"
+#include "SDFPrimitive.hpp"
 #include "Sphere.hpp"
+#include "Triangle.hpp"
 
 namespace {
 
@@ -283,6 +287,15 @@ private:
             } else if (key == "maxDepth") {
                 scene.maxDepth = static_cast<int>(expectNumber("Expected maxDepth value"));
                 expectSymbol(";");
+            } else if (key == "supersample") {
+                scene.supersample = static_cast<int>(expectNumber("Expected supersample value"));
+                expectSymbol(";");
+            } else if (key == "adaptiveSampling") {
+                scene.adaptiveSampling = static_cast<int>(expectNumber("Expected adaptiveSampling value")) != 0;
+                expectSymbol(";");
+            } else if (key == "adaptiveThreshold") {
+                scene.adaptiveThreshold = static_cast<float>(expectNumber("Expected adaptiveThreshold value"));
+                expectSymbol(";");
             } else {
                 error("Unknown camera property: " + key);
             }
@@ -346,6 +359,73 @@ private:
         return {r, g, b};
     }
 
+    struct TransformData {
+        Vec3 position{0.0f, 0.0f, 0.0f};
+        Vec3 rotation{0.0f, 0.0f, 0.0f};
+        Vec3 scale{1.0f, 1.0f, 1.0f};
+        Transform::Shear shear{};
+        bool hasMatrix{false};
+        Mat3 basis{Mat3::identity()};
+        Vec3 translation{0.0f, 0.0f, 0.0f};
+    };
+
+    Transform::Shear parseShear() {
+        Transform::Shear sh{};
+        expectSymbol("{");
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected shear component");
+            expectSymbol("=");
+            double value = expectNumber("Expected shear value");
+            expectSymbol(";");
+            if (key == "xy") sh.xy = static_cast<float>(value);
+            else if (key == "xz") sh.xz = static_cast<float>(value);
+            else if (key == "yx") sh.yx = static_cast<float>(value);
+            else if (key == "yz") sh.yz = static_cast<float>(value);
+            else if (key == "zx") sh.zx = static_cast<float>(value);
+            else if (key == "zy") sh.zy = static_cast<float>(value);
+            else error("Unknown shear component: " + key);
+        }
+        expectSymbol("}");
+        return sh;
+    }
+
+    void parseMatrix(Mat3& basis, Vec3& translation) {
+        expectSymbol("{");
+        float m[4][4] = {
+            {1.0f, 0.0f, 0.0f, 0.0f},
+            {0.0f, 1.0f, 0.0f, 0.0f},
+            {0.0f, 0.0f, 1.0f, 0.0f},
+            {0.0f, 0.0f, 0.0f, 1.0f}
+        };
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected matrix component");
+            expectSymbol("=");
+            double value = expectNumber("Expected matrix value");
+            expectSymbol(";");
+            if (key.size() == 3 && key[0] == 'm' && std::isdigit(static_cast<unsigned char>(key[1])) && std::isdigit(static_cast<unsigned char>(key[2]))) {
+                int r = key[1] - '0';
+                int c = key[2] - '0';
+                if (r >= 0 && r < 4 && c >= 0 && c < 4) {
+                    m[r][c] = static_cast<float>(value);
+                } else {
+                    error("Invalid matrix index: " + key);
+                }
+            } else {
+                error("Invalid matrix key: " + key);
+            }
+        }
+        expectSymbol("}");
+        basis = {{{m[0][0], m[0][1], m[0][2]}, {m[1][0], m[1][1], m[1][2]}, {m[2][0], m[2][1], m[2][2]}}};
+        translation = {m[0][3], m[1][3], m[2][3]};
+    }
+
+    Transform buildTransform(const TransformData& data) {
+        if (data.hasMatrix) {
+            return Transform::fromMatrix(data.basis, data.translation);
+        }
+        return Transform::fromTRS(data.position, data.rotation, data.scale, data.shear);
+    }
+
     Material parseMaterial() {
         Material material;
         std::string mat = expectString("Expected material string");
@@ -353,10 +433,68 @@ private:
             material.type = MaterialType::Flat;
         } else if (mat == "M") {
             material.type = MaterialType::Metal;
+        } else if (mat == "D") {
+            material.type = MaterialType::Dielectric;
         } else {
             error("Unknown material type: " + mat);
         }
         return material;
+    }
+
+    TextureInfo parseTexture() {
+        TextureInfo tex;
+        expectSymbol("{");
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected texture property");
+            expectSymbol("=");
+            if (key == "type") {
+                std::string type = expectString("Expected texture type");
+                if (type == "file") tex.type = TextureType::File;
+                else if (type == "checker") tex.type = TextureType::Checker;
+                else if (type == "perlin") tex.type = TextureType::Perlin;
+                else if (type == "none") tex.type = TextureType::None;
+                else error("Unknown texture type: " + type);
+                expectSymbol(";");
+            } else if (key == "path") {
+                tex.path = expectString("Expected texture path");
+                expectSymbol(";");
+            } else if (key == "scale") {
+                tex.scale = static_cast<float>(expectNumber("Expected texture scale"));
+                expectSymbol(";");
+            } else if (key == "colorA") {
+                tex.colorA = parseColor();
+                expectSymbol(";");
+            } else if (key == "colorB") {
+                tex.colorB = parseColor();
+                expectSymbol(";");
+            } else {
+                error("Unknown texture property: " + key);
+            }
+        }
+        expectSymbol("}");
+        return tex;
+    }
+
+    NormalMapInfo parseNormalMap() {
+        NormalMapInfo nm;
+        expectSymbol("{");
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected normal map property");
+            expectSymbol("=");
+            if (key == "path") {
+                nm.path = expectString("Expected normal map path");
+                nm.enabled = true;
+                expectSymbol(";");
+            } else if (key == "strength") {
+                nm.strength = static_cast<float>(expectNumber("Expected normal strength"));
+                nm.enabled = true;
+                expectSymbol(";");
+            } else {
+                error("Unknown normal map property: " + key);
+            }
+        }
+        expectSymbol("}");
+        return nm;
     }
 
     void parsePrimitives(Scene& scene) {
@@ -372,6 +510,18 @@ private:
                 parseCylinderList(scene);
             } else if (key == "cones") {
                 parseConeList(scene);
+            } else if (key == "triangles") {
+                parseTriangleList(scene);
+            } else if (key == "objs") {
+                parseObjList(scene);
+            } else if (key == "torus") {
+                parseTorusList(scene);
+            } else if (key == "tanglecubes") {
+                parseTanglecubeList(scene);
+            } else if (key == "fractals") {
+                parseFractalList(scene);
+            } else if (key == "mobius") {
+                parseMobiusList(scene);
             } else {
                 error("Unknown primitives list: " + key);
             }
@@ -392,7 +542,8 @@ private:
 
     void parseSphere(Scene& scene) {
         expectSymbol("{");
-        float x = 0.0f, y = 0.0f, z = 0.0f, r = 1.0f;
+        TransformData transformData;
+        float r = 1.0f;
         Color color{1.0f, 1.0f, 1.0f};
         Material material;
         float reflection = 0.0f;
@@ -400,13 +551,29 @@ private:
             std::string key = expectIdentifier("Expected sphere property");
             expectSymbol("=");
             if (key == "x") {
-                x = static_cast<float>(expectNumber("Expected x value"));
+                transformData.position.x = static_cast<float>(expectNumber("Expected x value"));
                 expectSymbol(";");
             } else if (key == "y") {
-                y = static_cast<float>(expectNumber("Expected y value"));
+                transformData.position.y = static_cast<float>(expectNumber("Expected y value"));
                 expectSymbol(";");
             } else if (key == "z") {
-                z = static_cast<float>(expectNumber("Expected z value"));
+                transformData.position.z = static_cast<float>(expectNumber("Expected z value"));
+                expectSymbol(";");
+            } else if (key == "position") {
+                transformData.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
                 expectSymbol(";");
             } else if (key == "r") {
                 r = static_cast<float>(expectNumber("Expected radius"));
@@ -420,13 +587,33 @@ private:
             } else if (key == "ref") {
                 reflection = static_cast<float>(expectNumber("Expected reflection"));
                 expectSymbol(";");
+            } else if (key == "transparency") {
+                material.transparency = static_cast<float>(expectNumber("Expected transparency"));
+                expectSymbol(";");
+            } else if (key == "refraction") {
+                material.refractionIndex = static_cast<float>(expectNumber("Expected refraction"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                material.specular = static_cast<float>(expectNumber("Expected specular"));
+                expectSymbol(";");
+            } else if (key == "shininess") {
+                material.shininess = static_cast<float>(expectNumber("Expected shininess"));
+                expectSymbol(";");
+            } else if (key == "texture") {
+                material.texture = parseTexture();
+                expectSymbol(";");
+            } else if (key == "normalMap") {
+                material.normalMap = parseNormalMap();
+                expectSymbol(";");
             } else {
                 error("Unknown sphere property: " + key);
             }
         }
         expectSymbol("}");
         material.reflection = reflection;
-        scene.addPrimitive(std::make_unique<Sphere>(Vec3{x, y, z}, r, color, material));
+        auto sphere = std::make_unique<Sphere>(Vec3{0.0f, 0.0f, 0.0f}, r, color, material);
+        sphere->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(sphere));
     }
 
     void parsePlaneList(Scene& scene) {
@@ -459,11 +646,71 @@ private:
         }
     }
 
+    void parseTriangleList(Scene& scene) {
+        while (!checkSymbol(")")) {
+            if (matchSymbol(",")) {
+                continue;
+            }
+            parseTriangle(scene);
+            matchSymbol(";");
+        }
+    }
+
+    void parseObjList(Scene& scene) {
+        while (!checkSymbol(")")) {
+            if (matchSymbol(",")) {
+                continue;
+            }
+            parseObj(scene);
+            matchSymbol(";");
+        }
+    }
+
+    void parseTorusList(Scene& scene) {
+        while (!checkSymbol(")")) {
+            if (matchSymbol(",")) {
+                continue;
+            }
+            parseTorus(scene);
+            matchSymbol(";");
+        }
+    }
+
+    void parseTanglecubeList(Scene& scene) {
+        while (!checkSymbol(")")) {
+            if (matchSymbol(",")) {
+                continue;
+            }
+            parseTanglecube(scene);
+            matchSymbol(";");
+        }
+    }
+
+    void parseFractalList(Scene& scene) {
+        while (!checkSymbol(")")) {
+            if (matchSymbol(",")) {
+                continue;
+            }
+            parseFractal(scene);
+            matchSymbol(";");
+        }
+    }
+
+    void parseMobiusList(Scene& scene) {
+        while (!checkSymbol(")")) {
+            if (matchSymbol(",")) {
+                continue;
+            }
+            parseMobius(scene);
+            matchSymbol(";");
+        }
+    }
+
     void parsePlane(Scene& scene) {
         expectSymbol("{");
         std::string axis;
         float position = 0.0f;
-        Vec3 rotation{0.0f, 0.0f, 0.0f};
+        TransformData transformData;
         Color color{1.0f, 1.0f, 1.0f};
         Material material;
         float reflection = 0.0f;
@@ -477,7 +724,17 @@ private:
                 position = static_cast<float>(expectNumber("Expected position value"));
                 expectSymbol(";");
             } else if (key == "rotation") {
-                rotation = parseVec3();
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
                 expectSymbol(";");
             } else if (key == "color") {
                 color = parseColor();
@@ -487,6 +744,24 @@ private:
                 expectSymbol(";");
             } else if (key == "ref") {
                 reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else if (key == "transparency") {
+                material.transparency = static_cast<float>(expectNumber("Expected transparency"));
+                expectSymbol(";");
+            } else if (key == "refraction") {
+                material.refractionIndex = static_cast<float>(expectNumber("Expected refraction"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                material.specular = static_cast<float>(expectNumber("Expected specular"));
+                expectSymbol(";");
+            } else if (key == "shininess") {
+                material.shininess = static_cast<float>(expectNumber("Expected shininess"));
+                expectSymbol(";");
+            } else if (key == "texture") {
+                material.texture = parseTexture();
+                expectSymbol(";");
+            } else if (key == "normalMap") {
+                material.normalMap = parseNormalMap();
                 expectSymbol(";");
             } else {
                 error("Unknown plane property: " + key);
@@ -499,16 +774,17 @@ private:
         else if (axis == "Y") normal = {0.0f, 1.0f, 0.0f};
         else if (axis == "Z") normal = {0.0f, 0.0f, 1.0f};
         else error("Invalid plane axis: " + axis);
-
-        normal = rotateEuler(normal, rotation).normalized();
-
-        scene.addPrimitive(std::make_unique<Plane>(normal, position, color, material));
+        auto plane = std::make_unique<Plane>(normal, 0.0f, color, material);
+        if (!transformData.hasMatrix) {
+            transformData.position = normal * position;
+        }
+        plane->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(plane));
     }
 
     void parseCylinder(Scene& scene) {
         expectSymbol("{");
-        Vec3 position{0.0f, 0.0f, 0.0f};
-        Vec3 rotation{0.0f, 0.0f, 0.0f};
+        TransformData transformData;
         float radius = 1.0f;
         float height = 1.0f;
         Color color{1.0f, 1.0f, 1.0f};
@@ -518,10 +794,20 @@ private:
             std::string key = expectIdentifier("Expected cylinder property");
             expectSymbol("=");
             if (key == "position") {
-                position = parseVec3();
+                transformData.position = parseVec3();
                 expectSymbol(";");
             } else if (key == "rotation") {
-                rotation = parseVec3();
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
                 expectSymbol(";");
             } else if (key == "radius") {
                 radius = static_cast<float>(expectNumber("Expected radius"));
@@ -538,19 +824,38 @@ private:
             } else if (key == "ref") {
                 reflection = static_cast<float>(expectNumber("Expected reflection"));
                 expectSymbol(";");
+            } else if (key == "transparency") {
+                material.transparency = static_cast<float>(expectNumber("Expected transparency"));
+                expectSymbol(";");
+            } else if (key == "refraction") {
+                material.refractionIndex = static_cast<float>(expectNumber("Expected refraction"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                material.specular = static_cast<float>(expectNumber("Expected specular"));
+                expectSymbol(";");
+            } else if (key == "shininess") {
+                material.shininess = static_cast<float>(expectNumber("Expected shininess"));
+                expectSymbol(";");
+            } else if (key == "texture") {
+                material.texture = parseTexture();
+                expectSymbol(";");
+            } else if (key == "normalMap") {
+                material.normalMap = parseNormalMap();
+                expectSymbol(";");
             } else {
                 error("Unknown cylinder property: " + key);
             }
         }
         expectSymbol("}");
         material.reflection = reflection;
-        scene.addPrimitive(std::make_unique<Cylinder>(position, rotation, radius, height, color, material));
+        auto cylinder = std::make_unique<Cylinder>(radius, height, color, material);
+        cylinder->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(cylinder));
     }
 
     void parseCone(Scene& scene) {
         expectSymbol("{");
-        Vec3 position{0.0f, 0.0f, 0.0f};
-        Vec3 rotation{0.0f, 0.0f, 0.0f};
+        TransformData transformData;
         float radius = 1.0f;
         float height = 1.0f;
         Color color{1.0f, 1.0f, 1.0f};
@@ -560,10 +865,20 @@ private:
             std::string key = expectIdentifier("Expected cone property");
             expectSymbol("=");
             if (key == "position") {
-                position = parseVec3();
+                transformData.position = parseVec3();
                 expectSymbol(";");
             } else if (key == "rotation") {
-                rotation = parseVec3();
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
                 expectSymbol(";");
             } else if (key == "radius") {
                 radius = static_cast<float>(expectNumber("Expected radius"));
@@ -580,13 +895,424 @@ private:
             } else if (key == "ref") {
                 reflection = static_cast<float>(expectNumber("Expected reflection"));
                 expectSymbol(";");
+            } else if (key == "transparency") {
+                material.transparency = static_cast<float>(expectNumber("Expected transparency"));
+                expectSymbol(";");
+            } else if (key == "refraction") {
+                material.refractionIndex = static_cast<float>(expectNumber("Expected refraction"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                material.specular = static_cast<float>(expectNumber("Expected specular"));
+                expectSymbol(";");
+            } else if (key == "shininess") {
+                material.shininess = static_cast<float>(expectNumber("Expected shininess"));
+                expectSymbol(";");
+            } else if (key == "texture") {
+                material.texture = parseTexture();
+                expectSymbol(";");
+            } else if (key == "normalMap") {
+                material.normalMap = parseNormalMap();
+                expectSymbol(";");
             } else {
                 error("Unknown cone property: " + key);
             }
         }
         expectSymbol("}");
         material.reflection = reflection;
-        scene.addPrimitive(std::make_unique<Cone>(position, rotation, radius, height, color, material));
+        auto cone = std::make_unique<Cone>(radius, height, color, material);
+        cone->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(cone));
+    }
+
+    void parseTriangle(Scene& scene) {
+        expectSymbol("{");
+        Vertex a, b, c;
+        Color color{1.0f, 1.0f, 1.0f};
+        Material material;
+        float reflection = 0.0f;
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected triangle property");
+            expectSymbol("=");
+            if (key == "a") {
+                a.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "b") {
+                b.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "c") {
+                c.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "na") {
+                a.normal = parseVec3();
+                a.hasNormal = true;
+                expectSymbol(";");
+            } else if (key == "nb") {
+                b.normal = parseVec3();
+                b.hasNormal = true;
+                expectSymbol(";");
+            } else if (key == "nc") {
+                c.normal = parseVec3();
+                c.hasNormal = true;
+                expectSymbol(";");
+            } else if (key == "uva") {
+                a.uv = parseVec3();
+                a.hasUV = true;
+                expectSymbol(";");
+            } else if (key == "uvb") {
+                b.uv = parseVec3();
+                b.hasUV = true;
+                expectSymbol(";");
+            } else if (key == "uvc") {
+                c.uv = parseVec3();
+                c.hasUV = true;
+                expectSymbol(";");
+            } else if (key == "color") {
+                color = parseColor();
+                expectSymbol(";");
+            } else if (key == "mat") {
+                material = parseMaterial();
+                expectSymbol(";");
+            } else if (key == "ref") {
+                reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else if (key == "transparency") {
+                material.transparency = static_cast<float>(expectNumber("Expected transparency"));
+                expectSymbol(";");
+            } else if (key == "refraction") {
+                material.refractionIndex = static_cast<float>(expectNumber("Expected refraction"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                material.specular = static_cast<float>(expectNumber("Expected specular"));
+                expectSymbol(";");
+            } else if (key == "shininess") {
+                material.shininess = static_cast<float>(expectNumber("Expected shininess"));
+                expectSymbol(";");
+            } else if (key == "texture") {
+                material.texture = parseTexture();
+                expectSymbol(";");
+            } else if (key == "normalMap") {
+                material.normalMap = parseNormalMap();
+                expectSymbol(";");
+            } else {
+                error("Unknown triangle property: " + key);
+            }
+        }
+        expectSymbol("}");
+        material.reflection = reflection;
+        scene.addPrimitive(std::make_unique<Triangle>(a, b, c, color, material));
+    }
+
+    void parseObj(Scene& scene) {
+        expectSymbol("{");
+        TransformData transformData;
+        std::string path;
+        Color color{1.0f, 1.0f, 1.0f};
+        Material material;
+        float reflection = 0.0f;
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected obj property");
+            expectSymbol("=");
+            if (key == "path") {
+                path = expectString("Expected obj path");
+                expectSymbol(";");
+            } else if (key == "position") {
+                transformData.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
+                expectSymbol(";");
+            } else if (key == "color") {
+                color = parseColor();
+                expectSymbol(";");
+            } else if (key == "mat") {
+                material = parseMaterial();
+                expectSymbol(";");
+            } else if (key == "ref") {
+                reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else if (key == "transparency") {
+                material.transparency = static_cast<float>(expectNumber("Expected transparency"));
+                expectSymbol(";");
+            } else if (key == "refraction") {
+                material.refractionIndex = static_cast<float>(expectNumber("Expected refraction"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                material.specular = static_cast<float>(expectNumber("Expected specular"));
+                expectSymbol(";");
+            } else if (key == "shininess") {
+                material.shininess = static_cast<float>(expectNumber("Expected shininess"));
+                expectSymbol(";");
+            } else if (key == "texture") {
+                material.texture = parseTexture();
+                expectSymbol(";");
+            } else if (key == "normalMap") {
+                material.normalMap = parseNormalMap();
+                expectSymbol(";");
+            } else {
+                error("Unknown obj property: " + key);
+            }
+        }
+        expectSymbol("}");
+        material.reflection = reflection;
+        OBJLoader loader;
+        Mesh mesh = loader.load(path, color, material);
+        auto meshPtr = std::make_unique<Mesh>(std::move(mesh));
+        meshPtr->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(meshPtr));
+    }
+
+    void parseTorus(Scene& scene) {
+        expectSymbol("{");
+        TransformData transformData;
+        float major = 1.0f;
+        float minor = 0.25f;
+        Color color{1.0f, 1.0f, 1.0f};
+        Material material;
+        float reflection = 0.0f;
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected torus property");
+            expectSymbol("=");
+            if (key == "position") {
+                transformData.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
+                expectSymbol(";");
+            } else if (key == "major") {
+                major = static_cast<float>(expectNumber("Expected major"));
+                expectSymbol(";");
+            } else if (key == "minor") {
+                minor = static_cast<float>(expectNumber("Expected minor"));
+                expectSymbol(";");
+            } else if (key == "color") {
+                color = parseColor();
+                expectSymbol(";");
+            } else if (key == "mat") {
+                material = parseMaterial();
+                expectSymbol(";");
+            } else if (key == "ref") {
+                reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else if (key == "transparency") {
+                material.transparency = static_cast<float>(expectNumber("Expected transparency"));
+                expectSymbol(";");
+            } else if (key == "refraction") {
+                material.refractionIndex = static_cast<float>(expectNumber("Expected refraction"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                material.specular = static_cast<float>(expectNumber("Expected specular"));
+                expectSymbol(";");
+            } else if (key == "shininess") {
+                material.shininess = static_cast<float>(expectNumber("Expected shininess"));
+                expectSymbol(";");
+            } else if (key == "texture") {
+                material.texture = parseTexture();
+                expectSymbol(";");
+            } else if (key == "normalMap") {
+                material.normalMap = parseNormalMap();
+                expectSymbol(";");
+            } else {
+                error("Unknown torus property: " + key);
+            }
+        }
+        expectSymbol("}");
+        material.reflection = reflection;
+        auto torus = std::make_unique<SDFPrimitive>(SDFType::Torus, Vec3{major, minor, 0.0f}, 8, color, material);
+        torus->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(torus));
+    }
+
+    void parseTanglecube(Scene& scene) {
+        expectSymbol("{");
+        TransformData transformData;
+        float scale = 1.0f;
+        Color color{1.0f, 1.0f, 1.0f};
+        Material material;
+        float reflection = 0.0f;
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected tanglecube property");
+            expectSymbol("=");
+            if (key == "position") {
+                transformData.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
+                expectSymbol(";");
+            } else if (key == "size") {
+                scale = static_cast<float>(expectNumber("Expected size"));
+                expectSymbol(";");
+            } else if (key == "color") {
+                color = parseColor();
+                expectSymbol(";");
+            } else if (key == "mat") {
+                material = parseMaterial();
+                expectSymbol(";");
+            } else if (key == "ref") {
+                reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else if (key == "transparency") {
+                material.transparency = static_cast<float>(expectNumber("Expected transparency"));
+                expectSymbol(";");
+            } else if (key == "refraction") {
+                material.refractionIndex = static_cast<float>(expectNumber("Expected refraction"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                material.specular = static_cast<float>(expectNumber("Expected specular"));
+                expectSymbol(";");
+            } else if (key == "shininess") {
+                material.shininess = static_cast<float>(expectNumber("Expected shininess"));
+                expectSymbol(";");
+            } else if (key == "texture") {
+                material.texture = parseTexture();
+                expectSymbol(";");
+            } else if (key == "normalMap") {
+                material.normalMap = parseNormalMap();
+                expectSymbol(";");
+            } else {
+                error("Unknown tanglecube property: " + key);
+            }
+        }
+        expectSymbol("}");
+        material.reflection = reflection;
+        auto tangle = std::make_unique<SDFPrimitive>(SDFType::Tanglecube, Vec3{scale, 0.0f, 0.0f}, 8, color, material);
+        tangle->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(tangle));
+    }
+
+    void parseFractal(Scene& scene) {
+        expectSymbol("{");
+        TransformData transformData;
+        float power = 8.0f;
+        int iterations = 8;
+        Color color{1.0f, 1.0f, 1.0f};
+        Material material;
+        float reflection = 0.0f;
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected fractal property");
+            expectSymbol("=");
+            if (key == "position") {
+                transformData.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
+                expectSymbol(";");
+            } else if (key == "power") {
+                power = static_cast<float>(expectNumber("Expected power"));
+                expectSymbol(";");
+            } else if (key == "iterations") {
+                iterations = static_cast<int>(expectNumber("Expected iterations"));
+                expectSymbol(";");
+            } else if (key == "color") {
+                color = parseColor();
+                expectSymbol(";");
+            } else if (key == "mat") {
+                material = parseMaterial();
+                expectSymbol(";");
+            } else if (key == "ref") {
+                reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else {
+                error("Unknown fractal property: " + key);
+            }
+        }
+        expectSymbol("}");
+        material.reflection = reflection;
+        auto fractal = std::make_unique<SDFPrimitive>(SDFType::Mandelbulb, Vec3{power, 0.0f, 0.0f}, iterations, color, material);
+        fractal->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(fractal));
+    }
+
+    void parseMobius(Scene& scene) {
+        expectSymbol("{");
+        TransformData transformData;
+        float radius = 1.0f;
+        float thickness = 0.1f;
+        Color color{1.0f, 1.0f, 1.0f};
+        Material material;
+        float reflection = 0.0f;
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected mobius property");
+            expectSymbol("=");
+            if (key == "position") {
+                transformData.position = parseVec3();
+                expectSymbol(";");
+            } else if (key == "rotation") {
+                transformData.rotation = parseVec3();
+                expectSymbol(";");
+            } else if (key == "scale") {
+                transformData.scale = parseVec3();
+                expectSymbol(";");
+            } else if (key == "shear") {
+                transformData.shear = parseShear();
+                expectSymbol(";");
+            } else if (key == "matrix") {
+                parseMatrix(transformData.basis, transformData.translation);
+                transformData.hasMatrix = true;
+                expectSymbol(";");
+            } else if (key == "radius") {
+                radius = static_cast<float>(expectNumber("Expected radius"));
+                expectSymbol(";");
+            } else if (key == "thickness") {
+                thickness = static_cast<float>(expectNumber("Expected thickness"));
+                expectSymbol(";");
+            } else if (key == "color") {
+                color = parseColor();
+                expectSymbol(";");
+            } else if (key == "mat") {
+                material = parseMaterial();
+                expectSymbol(";");
+            } else if (key == "ref") {
+                reflection = static_cast<float>(expectNumber("Expected reflection"));
+                expectSymbol(";");
+            } else {
+                error("Unknown mobius property: " + key);
+            }
+        }
+        expectSymbol("}");
+        material.reflection = reflection;
+        auto mobius = std::make_unique<SDFPrimitive>(SDFType::Mobius, Vec3{radius, thickness, 0.0f}, 8, color, material);
+        mobius->transform = buildTransform(transformData);
+        scene.addPrimitive(std::move(mobius));
     }
 
     void parseLights(Scene& scene) {
@@ -598,6 +1324,15 @@ private:
                 expectSymbol(";");
             } else if (key == "diffuse") {
                 scene.diffuse = static_cast<float>(expectNumber("Expected diffuse value"));
+                expectSymbol(";");
+            } else if (key == "specular") {
+                scene.specular = static_cast<float>(expectNumber("Expected specular value"));
+                expectSymbol(";");
+            } else if (key == "aoStrength") {
+                scene.aoStrength = static_cast<float>(expectNumber("Expected aoStrength value"));
+                expectSymbol(";");
+            } else if (key == "aoSamples") {
+                scene.aoSamples = static_cast<int>(expectNumber("Expected aoSamples value"));
                 expectSymbol(";");
             } else if (key == "point") {
                 expectSymbol("(");
@@ -620,8 +1355,34 @@ private:
             if (matchSymbol(",")) {
                 continue;
             }
-            Vec3 pos = parseVec3();
-            scene.lights.push_back({LightType::Point, pos, {0.0f, -1.0f, 0.0f}});
+            expectSymbol("{");
+            Vec3 pos{0.0f, 0.0f, 0.0f};
+            Color color{1.0f, 1.0f, 1.0f};
+            float intensity = 1.0f;
+            while (!checkSymbol("}")) {
+                std::string key = expectIdentifier("Expected point light property");
+                expectSymbol("=");
+                if (key == "x" || key == "y" || key == "z") {
+                    double val = expectNumber("Expected light position value");
+                    expectSymbol(";");
+                    if (key == "x") pos.x = static_cast<float>(val);
+                    if (key == "y") pos.y = static_cast<float>(val);
+                    if (key == "z") pos.z = static_cast<float>(val);
+                } else if (key == "position") {
+                    pos = parseVec3();
+                    expectSymbol(";");
+                } else if (key == "color") {
+                    color = parseColor();
+                    expectSymbol(";");
+                } else if (key == "intensity") {
+                    intensity = static_cast<float>(expectNumber("Expected intensity"));
+                    expectSymbol(";");
+                } else {
+                    error("Unknown point light property: " + key);
+                }
+            }
+            expectSymbol("}");
+            scene.lights.push_back({LightType::Point, pos, {0.0f, -1.0f, 0.0f}, color, intensity});
             matchSymbol(";");
         }
     }
@@ -631,8 +1392,34 @@ private:
             if (matchSymbol(",")) {
                 continue;
             }
-            Vec3 dir = parseVec3();
-            scene.lights.push_back({LightType::Directional, {0.0f, 0.0f, 0.0f}, dir.normalized()});
+            expectSymbol("{");
+            Vec3 dir{0.0f, -1.0f, 0.0f};
+            Color color{1.0f, 1.0f, 1.0f};
+            float intensity = 1.0f;
+            while (!checkSymbol("}")) {
+                std::string key = expectIdentifier("Expected directional light property");
+                expectSymbol("=");
+                if (key == "x" || key == "y" || key == "z") {
+                    double val = expectNumber("Expected light direction value");
+                    expectSymbol(";");
+                    if (key == "x") dir.x = static_cast<float>(val);
+                    if (key == "y") dir.y = static_cast<float>(val);
+                    if (key == "z") dir.z = static_cast<float>(val);
+                } else if (key == "direction") {
+                    dir = parseVec3();
+                    expectSymbol(";");
+                } else if (key == "color") {
+                    color = parseColor();
+                    expectSymbol(";");
+                } else if (key == "intensity") {
+                    intensity = static_cast<float>(expectNumber("Expected intensity"));
+                    expectSymbol(";");
+                } else {
+                    error("Unknown directional light property: " + key);
+                }
+            }
+            expectSymbol("}");
+            scene.lights.push_back({LightType::Directional, {0.0f, 0.0f, 0.0f}, dir.normalized(), color, intensity});
             matchSymbol(";");
         }
     }

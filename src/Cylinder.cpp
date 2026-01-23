@@ -21,10 +21,8 @@ bool solveQuadratic(float a, float b, float c, float& t0, float& t1) {
 
 } // namespace
 
-HitInfo Cylinder::intersect(const Ray& ray) const {
-    Ray local;
-    local.origin = rotateEulerInverse(ray.origin - position, rotation);
-    local.direction = rotateEulerInverse(ray.direction, rotation);
+HitInfo Cylinder::intersectLocal(const Ray& ray) const {
+    const Ray& local = ray;
 
     HitInfo best;
     best.t = std::numeric_limits<float>::max();
@@ -45,6 +43,9 @@ HitInfo Cylinder::intersect(const Ray& ray) const {
                     best.t = t;
                     best.position = local.origin + local.direction * t;
                     best.normal = Vec3{best.position.x, 0.0f, best.position.z}.normalized();
+                    float u = 0.5f + std::atan2(best.position.z, best.position.x) / (2.0f * static_cast<float>(M_PI));
+                    float v = best.position.y / height;
+                    best.uv = {u, v, 0.0f};
                 }
             }
         }
@@ -59,6 +60,7 @@ HitInfo Cylinder::intersect(const Ray& ray) const {
                 best.t = tBase;
                 best.position = p;
                 best.normal = {0.0f, -1.0f, 0.0f};
+                best.uv = {0.5f + p.x / (2.0f * radius), 0.5f + p.z / (2.0f * radius), 0.0f};
             }
         }
         float tTop = (height - local.origin.y) / local.direction.y;
@@ -69,17 +71,16 @@ HitInfo Cylinder::intersect(const Ray& ray) const {
                 best.t = tTop;
                 best.position = p;
                 best.normal = {0.0f, 1.0f, 0.0f};
+                best.uv = {0.5f + p.x / (2.0f * radius), 0.5f + p.z / (2.0f * radius), 0.0f};
             }
         }
     }
 
-    if (!best.hit) {
-        return best;
-    }
-
-    best.position = rotateEuler(best.position, rotation) + position;
-    best.normal = rotateEuler(best.normal, rotation).normalized();
     best.color = color;
     best.material = material;
     return best;
+}
+
+AABB Cylinder::boundsLocal() const {
+    return {Vec3{-radius, 0.0f, -radius}, Vec3{radius, height, radius}};
 }
