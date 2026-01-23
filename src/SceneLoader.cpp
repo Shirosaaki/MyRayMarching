@@ -193,6 +193,8 @@ public:
                 parsePrimitives(scene);
             } else if (block == "lights") {
                 parseLights(scene);
+            } else if (block == "keys") {
+                parseKeys(scene);
             } else {
                 error("Unknown top-level block: " + block);
             }
@@ -1421,6 +1423,26 @@ private:
             expectSymbol("}");
             scene.lights.push_back({LightType::Directional, {0.0f, 0.0f, 0.0f}, dir.normalized(), color, intensity});
             matchSymbol(";");
+        }
+    }
+
+    void parseKeys(Scene& scene) {
+        while (!checkSymbol("}")) {
+            std::string key = expectIdentifier("Expected key binding name");
+            expectSymbol("=");
+            std::string value = expectString("Expected key binding value");
+            matchSymbol(";");
+            if (key == "up") {
+                scene.keys.up = value;
+            } else if (key == "down") {
+                scene.keys.down = value;
+            } else if (key == "left") {
+                scene.keys.left = value;
+            } else if (key == "right") {
+                scene.keys.right = value;
+            } else {
+                error("Unknown key binding: " + key);
+            }
         }
     }
 };

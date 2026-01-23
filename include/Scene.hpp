@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "Camera.hpp"
@@ -8,6 +9,13 @@
 #include "Primitive.hpp"
 
 struct Scene {
+    struct KeyBindings {
+        std::string up{"w"};
+        std::string down{"s"};
+        std::string left{"a"};
+        std::string right{"d"};
+    } keys;
+
     Camera camera;
     std::vector<std::unique_ptr<Primitive>> primitives;
     std::vector<Light> lights;

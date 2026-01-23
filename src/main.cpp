@@ -1,10 +1,13 @@
 #include <chrono>
+#include <cctype>
 #include <filesystem>
 #include <iostream>
+#include <unordered_map>
 
 #include <SFML/Graphics.hpp>
 
 #include "Image.hpp"
+#include "Math.hpp"
 #include "Renderer.hpp"
 #include "SceneLoader.hpp"
 
@@ -15,6 +18,23 @@ void unpack(uint32_t packed, sf::Uint8& r, sf::Uint8& g, sf::Uint8& b, sf::Uint8
     g = static_cast<sf::Uint8>((packed >> 8) & 0xFFu);
     b = static_cast<sf::Uint8>((packed >> 16) & 0xFFu);
     a = static_cast<sf::Uint8>((packed >> 24) & 0xFFu);
+}
+
+std::string toLower(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+sf::Keyboard::Key keyFromString(const std::string& key) {
+    std::string k = toLower(key);
+    if (k == "up") return sf::Keyboard::Up;
+    if (k == "down") return sf::Keyboard::Down;
+    if (k == "left") return sf::Keyboard::Left;
+    if (k == "right") return sf::Keyboard::Right;
+    if (k.size() == 1 && k[0] >= 'a' && k[0] <= 'z') {
+        return static_cast<sf::Keyboard::Key>(sf::Keyboard::A + (k[0] - 'a'));
+    }
+    return sf::Keyboard::Unknown;
 }
 
 } // namespace
@@ -48,6 +68,17 @@ int main(int argc, char** argv) {
         auto lastWrite = std::filesystem::last_write_time(scenePath);
         auto lastCheck = std::chrono::steady_clock::now();
 
+        auto rebuildRenderer = [&]() {
+            renderer->stop();
+            renderer->join();
+            renderer = std::make_unique<Renderer>(scene, width, height, 16);
+            renderer->setPreview(true);
+            renderer->start();
+            previewPhase = true;
+            saved = false;
+            lastTitleProgress = -1.0f;
+        };
+
         auto reloadScene = [&]() {
             renderer->stop();
             renderer->join();
@@ -70,6 +101,7 @@ int main(int argc, char** argv) {
             frameBuffer.assign(static_cast<size_t>(width) * static_cast<size_t>(height) * 4, 0);
         };
 
+        sf::Clock clock;
         while (window.isOpen()) {
             sf::Event event;
             while (window.pollEvent(event)) {
@@ -77,6 +109,37 @@ int main(int argc, char** argv) {
                     renderer->stop();
                     window.close();
                 }
+            }
+
+            float dt = clock.restart().asSeconds();
+            bool moved = false;
+            sf::Keyboard::Key upKey = keyFromString(scene.keys.up);
+            sf::Keyboard::Key downKey = keyFromString(scene.keys.down);
+            sf::Keyboard::Key leftKey = keyFromString(scene.keys.left);
+            sf::Keyboard::Key rightKey = keyFromString(scene.keys.right);
+
+            Vec3 forward = rotateEuler(Vec3{0.0f, 1.0f, 0.0f}, scene.camera.rotation).normalized();
+            Vec3 right = rotateEuler(Vec3{1.0f, 0.0f, 0.0f}, scene.camera.rotation).normalized();
+            float speed = 25.0f;
+            if (upKey != sf::Keyboard::Unknown && sf::Keyboard::isKeyPressed(upKey)) {
+                scene.camera.position += forward * (speed * dt);
+                moved = true;
+            }
+            if (downKey != sf::Keyboard::Unknown && sf::Keyboard::isKeyPressed(downKey)) {
+                scene.camera.position -= forward * (speed * dt);
+                moved = true;
+            }
+            if (leftKey != sf::Keyboard::Unknown && sf::Keyboard::isKeyPressed(leftKey)) {
+                scene.camera.position -= right * (speed * dt);
+                moved = true;
+            }
+            if (rightKey != sf::Keyboard::Unknown && sf::Keyboard::isKeyPressed(rightKey)) {
+                scene.camera.position += right * (speed * dt);
+                moved = true;
+            }
+
+            if (moved) {
+                rebuildRenderer();
             }
 
             const auto* pixels = renderer->getPixels();
