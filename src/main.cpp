@@ -102,6 +102,11 @@ int main(int argc, char** argv) {
         };
 
         sf::Clock clock;
+
+        bool dragging = false;
+        sf::Vector2i lastMousePos;
+        float mouseSensitivity = 0.2f; // degrees per pixel
+
         while (window.isOpen()) {
             sf::Event event;
             while (window.pollEvent(event)) {
@@ -109,17 +114,25 @@ int main(int argc, char** argv) {
                     renderer->stop();
                     window.close();
                 }
+                if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                    dragging = true;
+                    lastMousePos = sf::Mouse::getPosition(window);
+                }
+                if (event.type == sf::Event::MouseButtonReleased && event.mouseButton.button == sf::Mouse::Left) {
+                    dragging = false;
+                }
             }
 
             float dt = clock.restart().asSeconds();
             bool moved = false;
+            bool rotated = false;
             sf::Keyboard::Key upKey = keyFromString(scene.keys.up);
             sf::Keyboard::Key downKey = keyFromString(scene.keys.down);
             sf::Keyboard::Key leftKey = keyFromString(scene.keys.left);
             sf::Keyboard::Key rightKey = keyFromString(scene.keys.right);
 
             Vec3 forward = rotateEuler(Vec3{0.0f, 1.0f, 0.0f}, scene.camera.rotation).normalized();
-            Vec3 right = rotateEuler(Vec3{1.0f, 0.0f, 0.0f}, scene.camera.rotation).normalized();
+            Vec3 right = rotateEuler(Vec3{0.0f, 0.0f, 1.0f}, scene.camera.rotation).normalized();
             float speed = 25.0f;
             if (upKey != sf::Keyboard::Unknown && sf::Keyboard::isKeyPressed(upKey)) {
                 scene.camera.position += forward * (speed * dt);
@@ -130,15 +143,30 @@ int main(int argc, char** argv) {
                 moved = true;
             }
             if (leftKey != sf::Keyboard::Unknown && sf::Keyboard::isKeyPressed(leftKey)) {
-                scene.camera.position -= right * (speed * dt);
-                moved = true;
+                scene.camera.rotation += right * (speed * dt);
+                rotated = true;
             }
             if (rightKey != sf::Keyboard::Unknown && sf::Keyboard::isKeyPressed(rightKey)) {
-                scene.camera.position += right * (speed * dt);
-                moved = true;
+                scene.camera.rotation -= right * (speed * dt);
+                rotated = true;
             }
 
-            if (moved) {
+            // Mouse look
+            if (dragging) {
+                sf::Vector2i mousePos = sf::Mouse::getPosition(window);
+                sf::Vector2i delta = mousePos - lastMousePos;
+                lastMousePos = mousePos;
+                if (delta.x != 0 || delta.y != 0) {
+                    scene.camera.rotation.y += delta.x * mouseSensitivity;
+                    scene.camera.rotation.x -= delta.y * mouseSensitivity;
+                    // Clamp pitch (x) to [-89, 89] degrees
+                    if (scene.camera.rotation.x > 89.0f) scene.camera.rotation.x = 89.0f;
+                    if (scene.camera.rotation.x < -89.0f) scene.camera.rotation.x = -89.0f;
+                    rotated = true;
+                }
+            }
+
+            if (moved || rotated) {
                 rebuildRenderer();
             }
 
